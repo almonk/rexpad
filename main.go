@@ -20,7 +20,9 @@ const usage = `rexpad: show an agent's todo list in a Rex pane (kitty graphics)
 Usage: rexpad [--list NAME] COMMAND [ARGS]
 
 Showing the list
-  show [--below] [--ratio PCT] [--theme T]   open the viewer beside your pane (30% by default, no focus change); idempotent
+  show [--below] [--ratio PCT] [--stack] [--theme T]
+                                             open the viewer beside your pane (30% by default, no focus change); idempotent
+                                             --stack: go under a list already open in the window, if there is one
   hide                                       close the viewer pane
   view [--theme terminal|light|dark] [--scale N]
                                              run the viewer in this terminal (/ finds, q quits)
@@ -56,6 +58,7 @@ Agent skill
 The list defaults to one per agent pane ($REX_BLOCK). Override with --list or $REXPAD_LIST.
 Settings: $REXPAD_FONT and $REXPAD_FONT_BOLD (font files), $REXPAD_SCALE, $XDG_STATE_HOME.
 show passes them to the viewer pane.
+$REXPAD_RATIO and $REXPAD_STACK=1 set the defaults for show --ratio and --stack.
 `
 
 var version = "0.1.0"
@@ -142,9 +145,14 @@ func run(args []string) error {
 
 	switch cmd {
 	case "show":
+		defRatio, defStack, err := showDefaults()
+		if err != nil {
+			return err
+		}
 		fs := flag.NewFlagSet("show", flag.ContinueOnError)
 		below := fs.Bool("below", false, "split below instead of right")
-		ratio := fs.Int("ratio", 30, "pane share of the split, percent")
+		ratio := fs.Int("ratio", defRatio, "pane share of the split, percent")
+		stack := fs.Bool("stack", defStack, "open below a list already open in the window")
 		theme := fs.String("theme", "terminal", "terminal (follow the Rex theme), light, or dark")
 		if err := fs.Parse(args); err != nil {
 			return err
@@ -153,7 +161,7 @@ func run(args []string) error {
 		if *below {
 			split = "below"
 		}
-		return showPane(name, showOptions{split: split, ratio: *ratio, theme: *theme})
+		return showPane(name, showOptions{split: split, ratio: *ratio, stack: *stack, theme: *theme})
 
 	case "hide":
 		return hidePane(name)
