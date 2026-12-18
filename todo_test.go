@@ -1223,6 +1223,82 @@ func TestShowPaneStartsViewerWithCallerSettings(t *testing.T) {
 	}
 }
 
+func TestShowPanePlacement(t *testing.T) {
+	const window = `{"layers":[{"kind":"tiled","blocks":[{"block_id":"block:me"},{"block_id":"block:v1"},{"block_id":"block:v2"},{"block_id":"block:shell"}]},{"kind":"floating","blocks":[{"block_id":"block:float"}]}]}`
+	for _, tc := range []struct {
+		name    string
+		viewers []string
+		split   string
+		stack   bool
+		want    string // anchor, direction, ratio
+	}{
+		{"off by default", []string{"block:v1"}, "right", false, "right block:me --ratio 20"},
+		{"no other list", nil, "right", true, "right block:me --ratio 20"},
+		{"no other list, below", nil, "below", true, "below block:me --ratio 20"},
+		{"list in another window", []string{"block:elsewhere"}, "right", true, "right block:me --ratio 20"},
+		{"floating list", []string{"block:float"}, "right", true, "right block:me --ratio 20"},
+		{"stacks under the last list", []string{"block:v1", "block:v2"}, "right", true, "below block:v2 --ratio 50"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			log := filepath.Join(bin, "log")
+			fakeRex := "#!/bin/sh\necho \"$@\" >> " + log + "\ncase $1 in\nwindow) echo '" + window + "';;\nsplit) echo block:new;;\nesac\n"
+			if err := os.WriteFile(filepath.Join(bin, "rex"), []byte(fakeRex), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("REX_SERVER", "test")
+			t.Setenv("REX_BLOCK", "block:me")
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			if err := os.MkdirAll(stateDir(), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for i, id := range tc.viewers {
+				if err := os.WriteFile(viewerPath(fmt.Sprint("other", i)), []byte(id+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := showPane("l", showOptions{split: tc.split, ratio: 20, stack: tc.stack, theme: "dark"}); err != nil {
+				t.Fatal(err)
+			}
+			calls, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := strings.Fields(tc.want)
+			if split := "--split " + f[0] + " --ratio " + f[3] + " --shell=none --label Todo -b " + f[1] + " --"; !strings.Contains(string(calls), split) {
+				t.Errorf("calls:\n%s\nwant a split with %q", calls, split)
+			}
+			if move := "block move block:new " + tc.want; !strings.Contains(string(calls), move) {
+				t.Errorf("calls:\n%s\nwant %q", calls, move)
+			}
+		})
+	}
+}
+
+func TestShowDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		ratio, stack string
+		wantRatio    int
+		wantStack    bool
+		wantErr      bool
+	}{
+		{"", "", 30, false, false},
+		{"20", "1", 20, true, false},
+		{"", "0", 30, false, false},
+		{"wide", "", 0, false, true},
+		{"100", "", 0, false, true},
+		{"", "maybe", 0, false, true},
+	} {
+		t.Setenv("REXPAD_RATIO", tc.ratio)
+		t.Setenv("REXPAD_STACK", tc.stack)
+		ratio, stack, err := showDefaults()
+		if ratio != tc.wantRatio || stack != tc.wantStack || (err != nil) != tc.wantErr {
+			t.Errorf("ratio %q, stack %q: got %d, %v, %v", tc.ratio, tc.stack, ratio, stack, err)
+		}
+	}
+}
+
 // A setting the viewer reads but show doesn't pass on is silently lost in
 // the pane, so every environment read outside show must be in viewerSettings.
 func TestViewerSettingsCoverEveryEnvRead(t *testing.T) {

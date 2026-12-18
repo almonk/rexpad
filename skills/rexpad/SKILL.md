@@ -75,7 +75,9 @@ when you start unrelated work (then `set` the new plan instead).
 - Subagents or several agents sharing one list: pass the same `--list NAME`
   (or `REXPAD_LIST=NAME`) to every command, including `show`.
 - `rexpad show` takes 30% of your pane (a 70/30 split). `--below` splits
-  downward; `--ratio PCT` sets another share.
+  downward; `--ratio PCT` sets another share; `--stack` opens it below a list
+  another agent already has open in the window. The user may have set their own
+  defaults (`$REXPAD_RATIO`, `$REXPAD_STACK`), so pass these only when asked.
 - Colors follow the Rex theme (its background, foreground, and blue) and
   update when the user switches themes. `--theme light` or `--theme dark`
   pins the original design's colors instead.

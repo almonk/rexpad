@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -52,7 +53,69 @@ func viewerCommand(self, name, theme string) []string {
 type showOptions struct {
 	split string
 	ratio int
+	stack bool // go under a list already open in the window, if there is one
 	theme string
+}
+
+// showDefaults reads the defaults for show's flags from the environment, so a
+// user can set them once for every agent.
+func showDefaults() (ratio int, stack bool, err error) {
+	ratio = 30
+	if v := os.Getenv("REXPAD_RATIO"); v != "" {
+		if ratio, err = strconv.Atoi(v); err != nil || ratio < 1 || ratio > 99 {
+			return 0, false, fmt.Errorf("REXPAD_RATIO is %q; want a percentage from 1 to 99", v)
+		}
+	}
+	if v := os.Getenv("REXPAD_STACK"); v != "" {
+		if stack, err = strconv.ParseBool(v); err != nil {
+			return 0, false, fmt.Errorf("REXPAD_STACK is %q; want 1 or 0", v)
+		}
+	}
+	return ratio, stack, nil
+}
+
+// stackAnchor finds the last viewer pane already open in the caller's window,
+// so lists from several agents share one column instead of each taking a slice
+// of the window's width. It returns "" if there is none or Rex can't say.
+func stackAnchor() string {
+	files, _ := filepath.Glob(filepath.Join(stateDir(), "*.viewer"))
+	viewers := map[string]bool{}
+	for _, f := range files {
+		if data, err := os.ReadFile(f); err == nil {
+			viewers[strings.TrimSpace(string(data))] = true
+		}
+	}
+	if len(viewers) == 0 {
+		return ""
+	}
+	// Without an argument, Rex inspects the window that holds $REX_BLOCK.
+	out, err := exec.Command("rex", "window", "inspect", "--json").Output()
+	if err != nil {
+		return ""
+	}
+	var window struct {
+		Layers []struct {
+			Kind   string `json:"kind"`
+			Blocks []struct {
+				ID string `json:"block_id"`
+			} `json:"blocks"`
+		} `json:"layers"`
+	}
+	if json.Unmarshal(out, &window) != nil {
+		return ""
+	}
+	anchor := ""
+	for _, layer := range window.Layers {
+		if layer.Kind != "tiled" {
+			continue
+		}
+		for _, b := range layer.Blocks {
+			if viewers[b.ID] {
+				anchor = b.ID
+			}
+		}
+	}
+	return anchor
 }
 
 func showPane(name string, opt showOptions) error {
@@ -67,10 +130,16 @@ func showPane(name string, opt showOptions) error {
 	if err != nil {
 		return err
 	}
+	anchor := os.Getenv("REX_BLOCK")
+	if opt.stack && anchor != "" {
+		if v := stackAnchor(); v != "" {
+			anchor, opt.split, opt.ratio = v, "below", 50
+		}
+	}
 	args := []string{"split", "--focus=false", "--split", opt.split, "--ratio", strconv.Itoa(opt.ratio),
 		"--shell=none", "--label", "Todo"}
-	if b := os.Getenv("REX_BLOCK"); b != "" {
-		args = append(args, "-b", b)
+	if anchor != "" {
+		args = append(args, "-b", anchor)
 	}
 	args = append(args, "--")
 	args = append(args, viewerCommand(self, name, opt.theme)...)
@@ -87,8 +156,8 @@ func showPane(name string, opt showOptions) error {
 	id := lines[len(lines)-1]
 	// rex split doesn't apply --ratio yet (the split lands at 50/50), but a
 	// move does, so re-place the new pane beside its anchor at the ratio.
-	if b := os.Getenv("REX_BLOCK"); b != "" {
-		_ = exec.Command("rex", "block", "move", id, opt.split, b, "--ratio", strconv.Itoa(opt.ratio)).Run()
+	if anchor != "" {
+		_ = exec.Command("rex", "block", "move", id, opt.split, anchor, "--ratio", strconv.Itoa(opt.ratio)).Run()
 	}
 	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
 		return err
